@@ -21,7 +21,7 @@
       </div>
 
       <!-- LOGIN -->
-      <form id="formLogin">
+      <form id="formLogin" novalidate>
         <label>E-mail</label>
         <input type="email" id="loginEmail" required placeholder="voce@email.com">
         <label>Senha</label>
@@ -30,7 +30,7 @@
       </form>
 
       <!-- CADASTRO -->
-      <form id="formCadastro" class="oculto">
+      <form id="formCadastro" class="oculto" novalidate>
         <label>Eu sou</label>
         <select id="cadTipo" onchange="alternarCamposTipo()">
           <option value="cliente">Cliente (quero agendar serviços)</option>
@@ -55,7 +55,7 @@
         <label>E-mail</label>
         <input type="email" id="cadEmail" required placeholder="voce@email.com">
         <label>Senha</label>
-        <input type="password" id="cadSenha" required minlength="4" placeholder="mínimo 4 caracteres">
+        <input type="password" id="cadSenha" required minlength="6" placeholder="mínimo 6 caracteres">
         <button class="btn" type="submit">Criar conta</button>
       </form>
 
@@ -65,8 +65,24 @@
     <p class="link-baixo">Demo: prestador <strong>lays@studiolayskarla.com</strong> / cliente <strong>juliana@email.com</strong> — senha <strong>123456</strong> (após rodar <code>npm run seed</code>)</p>
   </div>
 
+<script src="https://cdn.jsdelivr.net/npm/axios@1.7.2/dist/axios.min.js"></script>
+<script src="js/config.js"></script>
 <script src="js/api.js"></script>
+<script src="js/services/authService.js"></script>
+<script src="js/services/prestadorService.js"></script>
+<script src="js/services/servicoService.js"></script>
+<script src="js/services/disponibilidadeService.js"></script>
+<script src="js/services/agendamentoService.js"></script>
+<script src="js/services/notificacaoService.js"></script>
+<script src="js/services/dashboardService.js"></script>
+<script src="js/ui.js"></script>
 <script>
+// Campo informado pela API ({ erro, campo }) -> id do input na tela
+const CAMPOS_CADASTRO = {
+  nome: 'cadNome', email: 'cadEmail', senha: 'cadSenha',
+  telefone: 'cadTelefone', nomeNegocio: 'cadNegocio'
+};
+
 function mudarAba(aba) {
   document.getElementById('abaLogin').classList.toggle('ativo', aba === 'login');
   document.getElementById('abaCadastro').classList.toggle('ativo', aba === 'cadastro');
@@ -82,48 +98,80 @@ function alternarCamposTipo() {
 }
 
 function mostrarErro(texto) {
-  document.getElementById('mensagem').innerHTML = `<div class="erro">${texto}</div>`;
+  document.getElementById('mensagem').innerHTML = `<div class="erro">${esc(texto)}</div>`;
 }
 
 function redirecionar(usuario) {
   window.location.href = usuario.tipo === 'cliente' ? 'cliente.html' : 'prestador.html';
 }
 
-document.getElementById('formLogin').addEventListener('submit', async (e) => {
+document.getElementById('formLogin').addEventListener('submit', (e) => {
   e.preventDefault();
-  try {
-    const resp = await api('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({
-        email: document.getElementById('loginEmail').value,
-        senha: document.getElementById('loginSenha').value
-      })
-    });
-    Sessao.salvar(resp.token, resp.usuario);
-    redirecionar(resp.usuario);
-  } catch (err) { mostrarErro(err.message); }
+  const form = e.target;
+  document.getElementById('mensagem').innerHTML = '';
+
+  // 1. Ocioso: validação síncrona local antes de acionar a rede
+  const valido = Validar.formulario(form, [
+    { id: 'loginEmail', ok: Validar.email, msg: 'Informe um e-mail válido.' },
+    { id: 'loginSenha', ok: (v) => v.length > 0, msg: 'Informe a senha.' }
+  ]);
+  if (!valido) return;
+
+  // 2. Carregando -> 3. Sucesso / 4. Erro (try/catch/finally dentro de executar)
+  executar({
+    botao: form.querySelector('button[type=submit]'),
+    textoCarregando: 'Entrando...',
+    tarefa: () => AuthService.login({
+      email: document.getElementById('loginEmail').value,
+      senha: document.getElementById('loginSenha').value
+    }),
+    aoSucesso: (resp) => { Sessao.salvar(resp.token, resp.usuario); redirecionar(resp.usuario); },
+    aoErro: (erro) => mostrarErro(erro.message)
+  });
 });
 
-document.getElementById('formCadastro').addEventListener('submit', async (e) => {
+document.getElementById('formCadastro').addEventListener('submit', (e) => {
   e.preventDefault();
+  const form = e.target;
   const tipo = document.getElementById('cadTipo').value;
-  try {
-    const resp = await api('/auth/registrar', {
-      method: 'POST',
-      body: JSON.stringify({
-        nome: document.getElementById('cadNome').value,
-        email: document.getElementById('cadEmail').value,
-        senha: document.getElementById('cadSenha').value,
-        tipo,
-        telefone: document.getElementById('cadTelefone').value,
-        nomeNegocio: document.getElementById('cadNegocio').value,
-        especialidade: document.getElementById('cadEspecialidade').value
-      })
-    });
-    Sessao.salvar(resp.token, resp.usuario);
-    redirecionar(resp.usuario);
-  } catch (err) { mostrarErro(err.message); }
+  document.getElementById('mensagem').innerHTML = '';
+
+  // 1. Ocioso: validação síncrona local antes de acionar a rede
+  const valido = Validar.formulario(form, [
+    { id: 'cadNome', ok: (v) => v.trim().length > 0, msg: 'Informe o nome.' },
+    { id: 'cadEmail', ok: Validar.email, msg: 'Informe um e-mail válido.' },
+    { id: 'cadSenha', ok: (v) => v.length >= 6, msg: 'A senha deve ter pelo menos 6 caracteres.' },
+    { id: 'cadTelefone', ok: (v) => tipo !== 'cliente' || v.trim().length > 0, msg: 'Informe o telefone.' },
+    { id: 'cadNegocio', ok: (v) => tipo !== 'prestador' || v.trim().length > 0, msg: 'Informe o nome do negócio.' }
+  ]);
+  if (!valido) return;
+
+  executar({
+    botao: form.querySelector('button[type=submit]'),
+    textoCarregando: 'Criando conta...',
+    tarefa: () => AuthService.registrar({
+      nome: document.getElementById('cadNome').value,
+      email: document.getElementById('cadEmail').value,
+      senha: document.getElementById('cadSenha').value,
+      tipo,
+      telefone: document.getElementById('cadTelefone').value,
+      nomeNegocio: document.getElementById('cadNegocio').value,
+      especialidade: document.getElementById('cadEspecialidade').value
+    }),
+    aoSucesso: (resp) => { Sessao.salvar(resp.token, resp.usuario); redirecionar(resp.usuario); },
+    aoErro: (erro) => {
+      // Se a API apontou o campo com problema, destaca o input; senão mostra a mensagem geral
+      if (!Validar.erroDaApi(form, erro, CAMPOS_CADASTRO)) mostrarErro(erro.message);
+    }
+  });
 });
+
+// Aviso deixado pelo interceptor quando a sessão foi derrubada (401/403)
+const avisoSessao = sessionStorage.getItem('af_aviso');
+if (avisoSessao) {
+  sessionStorage.removeItem('af_aviso');
+  mostrarErro(avisoSessao);
+}
 
 // Se já estiver logado, vai direto pro dashboard
 if (Sessao.token() && Sessao.usuario()) redirecionar(Sessao.usuario());

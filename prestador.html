@@ -28,7 +28,7 @@
 
     <div class="card">
       <h3>Relatório de atendimentos</h3>
-      <form id="formRelatorio" class="linha" style="align-items:flex-end;flex-wrap:wrap;margin-top:6px">
+      <form id="formRelatorio" novalidate class="linha" style="align-items:flex-end;flex-wrap:wrap;margin-top:6px">
         <div style="flex:1;min-width:130px">
           <label>De</label>
           <input type="date" id="relDe" required>
@@ -51,7 +51,7 @@
       <div class="grid-servicos" id="listaServicos" style="margin-top:12px"></div>
 
       <h4 style="margin-top:18px;font-size:14px">Novo serviço</h4>
-      <form id="formServico" class="linha" style="align-items:flex-end;flex-wrap:wrap;margin-top:6px">
+      <form id="formServico" novalidate class="linha" style="align-items:flex-end;flex-wrap:wrap;margin-top:6px">
         <div style="flex:2;min-width:140px">
           <label>Nome</label>
           <input type="text" id="svNome" required placeholder="Ex: Sobrancelhas">
@@ -73,7 +73,7 @@
       <div id="listaDisponibilidade" style="margin-top:12px"></div>
 
       <h4 style="margin-top:18px;font-size:14px">Novo horário</h4>
-      <form id="formDisponibilidade" class="linha" style="align-items:flex-end;flex-wrap:wrap;margin-top:6px">
+      <form id="formDisponibilidade" novalidate class="linha" style="align-items:flex-end;flex-wrap:wrap;margin-top:6px">
         <div style="flex:1;min-width:120px">
           <label>Dia da semana</label>
           <select id="dispDia">
@@ -104,7 +104,17 @@
     </div>
   </div>
 
+<script src="https://cdn.jsdelivr.net/npm/axios@1.7.2/dist/axios.min.js"></script>
+<script src="js/config.js"></script>
 <script src="js/api.js"></script>
+<script src="js/services/authService.js"></script>
+<script src="js/services/prestadorService.js"></script>
+<script src="js/services/servicoService.js"></script>
+<script src="js/services/disponibilidadeService.js"></script>
+<script src="js/services/agendamentoService.js"></script>
+<script src="js/services/notificacaoService.js"></script>
+<script src="js/services/dashboardService.js"></script>
+<script src="js/ui.js"></script>
 <script src="js/prestador.js"></script>
 </body>
 </html>

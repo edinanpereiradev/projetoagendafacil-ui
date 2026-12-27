@@ -9,23 +9,29 @@ const vm = require('node:vm');
 
 const RAIZ = path.join(__dirname, '..');
 const SCRIPTS = [
-  'js/api.js', 'js/http.js',
+  'js/config.js', 'js/api.js',
   'js/services/authService.js', 'js/services/prestadorService.js', 'js/services/servicoService.js',
   'js/services/disponibilidadeService.js', 'js/services/agendamentoService.js',
   'js/services/notificacaoService.js', 'js/services/dashboardService.js',
   'js/ui.js'
 ];
 
-function criarAmbiente({ token = null } = {}) {
+function criarAmbiente({ token = null, apiUrl = null } = {}) {
   const chamadas = [];
   const armazenamento = new Map(token ? [['af_token', token], ['af_usuario', '{"id":1}']] : []);
-  const fake = { config: null, onRequest: null, onResponseErro: null };
+  const sessao = new Map();
+  const fake = { config: null, onRequest: null, onResponseOk: null, onResponseErro: null };
   const registrar = (metodo) => (url, ...resto) => {
     chamadas.push({ metodo, url, resto });
     return Promise.resolve({ data: { ok: true } });
   };
   const contexto = vm.createContext({
-    window: { location: { hostname: 'localhost', href: '' } },
+    window: apiUrl ? { location: { href: '' }, APP_CONFIG: { API_URL: apiUrl } } : { location: { href: '' } },
+    sessionStorage: {
+      getItem: (k) => (sessao.has(k) ? sessao.get(k) : null),
+      setItem: (k, v) => sessao.set(k, v),
+      removeItem: (k) => sessao.delete(k)
+    },
     localStorage: {
       getItem: (k) => (armazenamento.has(k) ? armazenamento.get(k) : null),
       setItem: (k, v) => armazenamento.set(k, v),
@@ -38,25 +44,31 @@ function criarAmbiente({ token = null } = {}) {
           get: registrar('get'), post: registrar('post'), put: registrar('put'), delete: registrar('delete'),
           interceptors: {
             request: { use: (fn) => { fake.onRequest = fn; } },
-            response: { use: (ok, erro) => { fake.onResponseErro = erro; } }
+            response: { use: (ok, erro) => { fake.onResponseOk = ok; fake.onResponseErro = erro; } }
           }
         };
       }
     },
     console,
-    setTimeout
+    setTimeout,
+    clearTimeout
   });
-  for (const arquivo of SCRIPTS) {
+  for (const arquivo of SCRIPTS.filter((a) => !(apiUrl && a === 'js/config.js'))) {
     vm.runInContext(fs.readFileSync(path.join(RAIZ, arquivo), 'utf8'), contexto, { filename: arquivo });
   }
   const obter = (expr) => vm.runInContext(expr, contexto);
-  return { chamadas, fake, obter, contexto, armazenamento };
+  return { chamadas, fake, obter, contexto, armazenamento, sessao };
 }
 
-test('instância base usa a URL local e timeout configurado', () => {
+test('instância base usa a URL padrão local (js/config.js) e timeout de 60 s', () => {
   const { fake } = criarAmbiente();
   assert.equal(fake.config.baseURL, 'http://localhost:3000/api');
-  assert.equal(fake.config.timeout, 15000);
+  assert.equal(fake.config.timeout, 60000);
+});
+
+test('a URL da API vem de window.APP_CONFIG (gerado no build a partir de API_URL)', () => {
+  const { fake } = criarAmbiente({ apiUrl: 'https://agendafacil-api.onrender.com/api' });
+  assert.equal(fake.config.baseURL, 'https://agendafacil-api.onrender.com/api');
 });
 
 test('interceptor de requisição anexa o token Bearer quando há sessão', () => {
@@ -80,15 +92,48 @@ test('falha de rede e timeout têm mensagens próprias', async () => {
   await assert.rejects(() => fake.onResponseErro({ code: 'ECONNABORTED', config: {} }), /demorou demais/);
 });
 
-test('401 fora do login limpa a sessão e volta ao index; no login não redireciona', async () => {
+test('401 fora do login apaga o token, avisa e volta ao index; no login não redireciona', async () => {
   const sessaoExpirada = criarAmbiente({ token: 'velho' });
   await assert.rejects(() => sessaoExpirada.fake.onResponseErro({ response: { status: 401, data: { erro: 'Sessão expirada.' } }, config: { url: '/agendamentos/meus' } }));
   assert.equal(sessaoExpirada.armazenamento.has('af_token'), false);
+  assert.equal(sessaoExpirada.armazenamento.has('af_usuario'), false);
   assert.equal(sessaoExpirada.obter('window.location.href'), 'index.html');
+  assert.match(sessaoExpirada.sessao.get('af_aviso'), /sessão expirou/);
 
   const loginErrado = criarAmbiente({ token: 'qualquer' });
   await assert.rejects(() => loginErrado.fake.onResponseErro({ response: { status: 401, data: { erro: 'E-mail ou senha inválidos.' } }, config: { url: '/auth/login' } }));
   assert.equal(loginErrado.obter('window.location.href'), '');
+});
+
+test('403 (sem permissão) também derruba a sessão e força novo login', async () => {
+  const { fake, armazenamento, obter, sessao } = criarAmbiente({ token: 'valido' });
+  await assert.rejects(
+    () => fake.onResponseErro({ response: { status: 403, data: { erro: 'Esta ação é exclusiva para prestador.' } }, config: { url: '/servicos' } }),
+    (erro) => erro.status === 403 && erro.message === 'Esta ação é exclusiva para prestador.'
+  );
+  assert.equal(armazenamento.has('af_token'), false);
+  assert.equal(obter('window.location.href'), 'index.html');
+  assert.match(sessao.get('af_aviso'), /permissão/);
+});
+
+test('400, 404, 409 e 500 não derrubam a sessão', async () => {
+  const { fake, armazenamento, obter } = criarAmbiente({ token: 'valido' });
+  for (const status of [400, 404, 409, 500]) {
+    await assert.rejects(() => fake.onResponseErro({ response: { status, data: { erro: 'x' } }, config: { url: '/agendamentos' } }));
+  }
+  assert.equal(armazenamento.has('af_token'), true);
+  assert.equal(obter('window.location.href'), '');
+});
+
+test('contador de requisições pendentes (aviso de servidor acordando) volta a zero', async () => {
+  const { fake, obter } = criarAmbiente();
+  fake.onRequest({ headers: {} });
+  fake.onRequest({ headers: {} });
+  assert.equal(obter('requisicoesPendentes'), 2);
+  fake.onResponseOk({ data: {} });
+  await assert.rejects(() => fake.onResponseErro({ config: {} }));
+  assert.equal(obter('requisicoesPendentes'), 0);
+  assert.equal(obter('temporizadorAviso'), null);
 });
 
 test('cada serviço chama o endpoint e o método corretos', async () => {

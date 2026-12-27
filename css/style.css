@@ -159,3 +159,17 @@ header.app .sair { color: var(--texto-suave); font-size: 13px; cursor: pointer; 
 .tabela-rel th { text-align: left; color: var(--texto-suave); font-weight: 600; padding: 8px 6px; border-bottom: 2px solid var(--rosa-claro); }
 .tabela-rel td { padding: 9px 6px; border-bottom: 1px solid #f3e6e6; }
 #relDetalhe, #relPorServico { overflow-x: auto; }
+
+/* Estados da requisição e validação de formulários */
+button:disabled { opacity: .6; cursor: not-allowed; }
+input.invalido, select.invalido { border-color: var(--vermelho); background: #fff8f8; }
+.msg-campo { display: block; color: var(--vermelho); font-size: 12px; margin-top: 4px; }
+.carregando { color: var(--texto-suave); font-size: 13px; }
+
+/* Aviso de servidor acordando (plano gratuito) */
+.aviso-servidor {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+  max-width: 90%; background: var(--texto, #4a3b3c); color: #fff;
+  padding: 10px 16px; border-radius: 10px; font-size: 13px; z-index: 1000;
+  box-shadow: 0 4px 14px rgba(0,0,0,.25);
+}
