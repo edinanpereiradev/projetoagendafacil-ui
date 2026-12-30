@@ -15,33 +15,25 @@ let estado = {
 let remarcando = null;
 let meusAgendamentos = [];
 
-function sair() { Sessao.limpar(); window.location.href = 'index.html'; }
+const VAZIO = (texto) => `<p style="color:#8a7576;font-size:13px">${texto}</p>`;
 
-function erroGlobal(msg) {
-  document.getElementById('mensagemGlobal').innerHTML = `<div class="erro">${msg}</div>`;
-  setTimeout(() => document.getElementById('mensagemGlobal').innerHTML = '', 4000);
-}
-function sucessoGlobal(msg) {
-  document.getElementById('mensagemGlobal').innerHTML = `<div class="sucesso">${msg}</div>`;
-  setTimeout(() => document.getElementById('mensagemGlobal').innerHTML = '', 4000);
-}
-
-async function carregarPrestadores() {
-  const prestadores = await api('/prestadores');
-  const box = document.getElementById('listaPrestadores');
-  box.innerHTML = '';
-  if (prestadores.length === 0) {
-    box.innerHTML = '<p style="color:#8a7576;font-size:13px">Nenhum prestador cadastrado ainda.</p>';
-    return;
-  }
-  prestadores.forEach(p => {
-    const div = document.createElement('div');
-    div.className = 'servico-item';
-    div.style.marginBottom = '10px';
-    div.innerHTML = `<h3>${p.nomeNegocio || p.nome}</h3><p>${p.especialidade || ''} ${p.descricao ? '· ' + p.descricao : ''}</p>`;
-    div.onclick = () => escolherPrestador(p.id, div);
-    box.appendChild(div);
-  });
+function carregarPrestadores() {
+  return carregarLista(
+    document.getElementById('listaPrestadores'),
+    'Carregando prestadores...',
+    () => PrestadorService.listar(),
+    (prestadores, box) => {
+      if (prestadores.length === 0) { box.innerHTML = VAZIO('Nenhum prestador cadastrado ainda.'); return; }
+      prestadores.forEach(p => {
+        const div = document.createElement('div');
+        div.className = 'servico-item';
+        div.style.marginBottom = '10px';
+        div.innerHTML = `<h3>${esc(p.nomeNegocio || p.nome)}</h3><p>${esc(p.especialidade || '')} ${p.descricao ? '· ' + esc(p.descricao) : ''}</p>`;
+        div.onclick = () => escolherPrestador(p.id, div);
+        box.appendChild(div);
+      });
+    }
+  );
 }
 
 function escolherPrestador(id, elClicado) {
@@ -53,21 +45,22 @@ function escolherPrestador(id, elClicado) {
   carregarServicos(id);
 }
 
-async function carregarServicos(idPrestador) {
-  const servicos = await api(`/prestadores/${idPrestador}/servicos`);
-  const box = document.getElementById('listaServicos');
-  box.innerHTML = '';
-  if (servicos.length === 0) {
-    box.innerHTML = '<p style="color:#8a7576;font-size:13px">Este prestador ainda não cadastrou serviços.</p>';
-    return;
-  }
-  servicos.forEach(s => {
-    const div = document.createElement('div');
-    div.className = 'servico-item';
-    div.innerHTML = `<h3>${s.nome}</h3><p>${s.duracaoMin} min</p><div class="preco">R$ ${s.preco.toFixed(2)}</div>`;
-    div.onclick = () => escolherServico(s.id, div);
-    box.appendChild(div);
-  });
+function carregarServicos(idPrestador) {
+  return carregarLista(
+    document.getElementById('listaServicos'),
+    'Carregando serviços...',
+    () => PrestadorService.servicos(idPrestador),
+    (servicos, box) => {
+      if (servicos.length === 0) { box.innerHTML = VAZIO('Este prestador ainda não cadastrou serviços.'); return; }
+      servicos.forEach(s => {
+        const div = document.createElement('div');
+        div.className = 'servico-item';
+        div.innerHTML = `<h3>${esc(s.nome)}</h3><p>${s.duracaoMin} min</p><div class="preco">R$ ${s.preco.toFixed(2)}</div>`;
+        div.onclick = () => escolherServico(s.id, div);
+        box.appendChild(div);
+      });
+    }
+  );
 }
 
 function escolherServico(id, elClicado) {
@@ -101,14 +94,16 @@ async function escolherData(iso, elClicado) {
   estado.dataEscolhida = iso;
   estado.horaEscolhida = null;
   document.querySelectorAll('.dia-btn').forEach(el => el.classList.remove('ativo'));
-  elClicado.classList.add('ativo');
+  if (elClicado) elClicado.classList.add('ativo');
   document.getElementById('btnConfirmar').classList.add('oculto');
 
   const box = document.getElementById('listaSlots');
-  box.innerHTML = '<p style="grid-column:1/-1;font-size:13px;color:#8a7576">Carregando horários...</p>';
+  box.innerHTML = '<p class="carregando" style="grid-column:1/-1">Carregando horários...</p>';
 
   try {
-    const resp = await api(`/agendamentos/horarios-disponiveis?idPrestador=${estado.prestadorId}&idServico=${estado.servicoId}&data=${iso}`);
+    const resp = await AgendamentoService.horariosDisponiveis({
+      idPrestador: estado.prestadorId, idServico: estado.servicoId, data: iso
+    });
     box.innerHTML = '';
     if (resp.slots.length === 0) {
       box.innerHTML = '<div class="slot-vazio">Sem horários disponíveis neste dia.</div>';
@@ -126,65 +121,62 @@ async function escolherData(iso, elClicado) {
       };
       box.appendChild(btn);
     });
-  } catch (err) {
+  } catch (erro) {
     box.innerHTML = '';
-    erroGlobal(err.message);
+    erroGlobal(erro.message);
   }
 }
 
-async function confirmarAgendamento() {
-  const antigo = remarcando;
+function confirmarAgendamento() {
+  // 1. Ocioso: validação síncrona local antes de acionar a rede
+  if (!estado.prestadorId || !estado.servicoId || !estado.dataEscolhida || !estado.horaEscolhida) {
+    erroGlobal('Escolha prestador, serviço, data e horário antes de confirmar.');
+    return undefined;
+  }
 
+  const antigo = remarcando;
   // US09: mesmo prestador e serviço do agendamento original -> endpoint de remarcação da API
   const remarcacaoDireta = antigo && antigo.idPrestador && antigo.idServico
     && antigo.idPrestador === estado.prestadorId && antigo.idServico === estado.servicoId;
 
-  if (remarcacaoDireta) {
-    try {
-      await api(`/agendamentos/${antigo.id}/remarcar`, {
-        method: 'PUT',
-        body: JSON.stringify({ data: estado.dataEscolhida, hora: estado.horaEscolhida })
-      });
-    } catch (err) { erroGlobal(err.message); return; }
-    sucessoGlobal('Agendamento remarcado! ✅');
-    encerrarRemarcacao();
-    document.getElementById('btnConfirmar').classList.add('oculto');
-    carregarMeusAgendamentos();
-    carregarNotificacoes();
-    escolherData(estado.dataEscolhida, document.querySelector('.dia-btn.ativo'));
-    return;
-  }
-
-  try {
-    await api('/agendamentos', {
-      method: 'POST',
-      body: JSON.stringify({
+  // 2. Carregando (botão desabilitado) -> 3. Sucesso ou 4. Erro (try/catch/finally em executar)
+  return executar({
+    botao: document.getElementById('btnConfirmar'),
+    textoCarregando: antigo ? 'Remarcando...' : 'Confirmando...',
+    tarefa: async () => {
+      if (remarcacaoDireta) {
+        await AgendamentoService.remarcar(antigo.id, { data: estado.dataEscolhida, hora: estado.horaEscolhida });
+        return { modo: 'remarcado' };
+      }
+      await AgendamentoService.criar({
         idPrestador: estado.prestadorId,
         idServico: estado.servicoId,
         data: estado.dataEscolhida,
         hora: estado.horaEscolhida
-      })
-    });
-  } catch (err) { erroGlobal(err.message); return; }
+      });
+      if (!antigo) return { modo: 'criado' };
+      // Outro prestador ou serviço: o novo horário já está garantido; só agora o antigo é cancelado.
+      try {
+        await AgendamentoService.cancelar(antigo.id);
+        return { modo: 'remarcado' };
+      } catch (erro) {
+        return { modo: 'parcial', motivo: erro.message };
+      }
+    },
+    aoSucesso: (r) => {
+      if (r.modo === 'criado') sucessoGlobal('Agendamento confirmado! ✅');
+      else if (r.modo === 'remarcado') sucessoGlobal('Agendamento remarcado! ✅');
+      else erroGlobal(`Novo horário confirmado, mas o anterior não foi cancelado: ${r.motivo} Cancele-o manualmente.`);
 
-  if (antigo) {
-    // O novo horário já está garantido; só agora o antigo é cancelado.
-    try {
-      await api(`/agendamentos/${antigo.id}/cancelar`, { method: 'PUT' });
-      sucessoGlobal('Agendamento remarcado! ✅');
-    } catch (err) {
-      erroGlobal(`Novo horário confirmado, mas o anterior não foi cancelado: ${err.message} Cancele-o manualmente.`);
-    }
-    encerrarRemarcacao();
-  } else {
-    sucessoGlobal('Agendamento confirmado! ✅');
-  }
-
-  document.getElementById('btnConfirmar').classList.add('oculto');
-  carregarMeusAgendamentos();
-  carregarNotificacoes();
-  // Recarrega os horários para refletir o slot ocupado
-  escolherData(estado.dataEscolhida, document.querySelector('.dia-btn.ativo'));
+      if (antigo) encerrarRemarcacao();
+      document.getElementById('btnConfirmar').classList.add('oculto');
+      carregarMeusAgendamentos();
+      carregarNotificacoes();
+      // Recarrega os horários para refletir o slot ocupado
+      escolherData(estado.dataEscolhida, document.querySelector('.dia-btn.ativo'));
+    },
+    aoErro: (erro) => erroGlobal(erro.message)
+  });
 }
 
 function iniciarRemarcacao(id) {
@@ -223,56 +215,58 @@ function encerrarRemarcacao() {
   document.getElementById('btnConfirmar').textContent = 'Confirmar agendamento';
 }
 
-async function carregarMeusAgendamentos() {
-  const lista = await api('/agendamentos/meus');
-  meusAgendamentos = lista;
-  const box = document.getElementById('listaMeusAgendamentos');
-  box.innerHTML = '';
-  if (lista.length === 0) {
-    box.innerHTML = '<p style="color:#8a7576;font-size:13px">Você ainda não tem agendamentos.</p>';
-    return;
-  }
-  lista.forEach(a => {
-    const div = document.createElement('div');
-    div.className = 'item';
-    div.innerHTML = `
-      <div class="info">
-        <h4>${a.servico} — ${a.prestadorNome}</h4>
-        <span>${formatarData(a.data)} às ${a.hora} · R$ ${a.preco.toFixed(2)}</span>
-      </div>
-      <div style="text-align:right">
-        <span class="badge ${a.status}">${a.status}</span>
-        ${a.status === 'confirmado' ? `<div><span class="tag-link" onclick="iniciarRemarcacao(${a.id})">Remarcar</span><span class="tag-remove" onclick="cancelar(${a.id})">Cancelar</span></div>` : ''}
-      </div>`;
-    box.appendChild(div);
+function carregarMeusAgendamentos() {
+  return carregarLista(
+    document.getElementById('listaMeusAgendamentos'),
+    'Carregando agendamentos...',
+    async () => { meusAgendamentos = await AgendamentoService.meus(); return meusAgendamentos; },
+    (lista, box) => {
+      if (lista.length === 0) { box.innerHTML = VAZIO('Você ainda não tem agendamentos.'); return; }
+      lista.forEach(a => {
+        const div = document.createElement('div');
+        div.className = 'item';
+        div.innerHTML = `
+          <div class="info">
+            <h4>${esc(a.servico)} — ${esc(a.prestadorNome)}</h4>
+            <span>${formatarData(a.data)} às ${esc(a.hora)} · R$ ${a.preco.toFixed(2)}</span>
+          </div>
+          <div style="text-align:right">
+            <span class="badge ${esc(a.status)}">${esc(a.status)}</span>
+            ${a.status === 'confirmado' ? `<div><span class="tag-link" onclick="iniciarRemarcacao(${a.id})">Remarcar</span><span class="tag-remove" onclick="cancelar(${a.id}, this)">Cancelar</span></div>` : ''}
+          </div>`;
+        box.appendChild(div);
+      });
+    }
+  );
+}
+
+function cancelar(id, el) {
+  if (!confirm('Deseja cancelar este agendamento?')) return undefined;
+  return executar({
+    botao: el,
+    textoCarregando: 'Cancelando...',
+    tarefa: () => AgendamentoService.cancelar(id),
+    aoSucesso: () => {
+      if (remarcando && remarcando.id === id) encerrarRemarcacao();
+      sucessoGlobal('Agendamento cancelado.');
+      carregarMeusAgendamentos();
+      carregarNotificacoes();
+    },
+    aoErro: (erro) => erroGlobal(erro.message)
   });
 }
 
-async function cancelar(id) {
-  if (!confirm('Deseja cancelar este agendamento?')) return;
-  try {
-    await api(`/agendamentos/${id}/cancelar`, { method: 'PUT' });
-    if (remarcando && remarcando.id === id) encerrarRemarcacao();
-    sucessoGlobal('Agendamento cancelado.');
-    carregarMeusAgendamentos();
-    carregarNotificacoes();
-  } catch (err) { erroGlobal(err.message); }
-}
-
-async function carregarNotificacoes() {
-  const lista = await api('/notificacoes');
-  const box = document.getElementById('listaNotificacoes');
-  box.innerHTML = lista.length === 0
-    ? '<p style="color:#8a7576;font-size:13px">Sem notificações.</p>'
-    : lista.map(n => `<div class="notif-item">${n.mensagem}<div class="data">${formatarDataHora(n.data)}</div></div>`).join('');
-}
-
-function formatarData(iso) {
-  const [a, m, d] = iso.split('-');
-  return `${d}/${m}/${a}`;
-}
-function formatarDataHora(iso) {
-  return new Date(iso.replace(' ', 'T') + 'Z').toLocaleString('pt-BR');
+function carregarNotificacoes() {
+  return carregarLista(
+    document.getElementById('listaNotificacoes'),
+    'Carregando notificações...',
+    () => NotificacaoService.listar(),
+    (lista, box) => {
+      box.innerHTML = lista.length === 0
+        ? VAZIO('Sem notificações.')
+        : lista.map(n => `<div class="notif-item">${esc(n.mensagem)}<div class="data">${formatarDataHora(n.data)}</div></div>`).join('');
+    }
+  );
 }
 
 carregarPrestadores();
